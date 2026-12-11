@@ -1,0 +1,18 @@
+# 배포별 설정 (도메인 등) — 백업에는 포함됨
+.env
+
+# 최초 1회 생성되는 비밀값 — 절대 커밋 금지
+secrets/
+
+# setup.sh 가 템플릿으로부터 생성하는 파일
+generated/
+
+# 런타임 데이터 (DB, 서명키, 미디어, 인증서)
+data/
+
+# 백업 결과물
+backups/
+*.partial
+
+# 잠금 파일
+.backup.lock

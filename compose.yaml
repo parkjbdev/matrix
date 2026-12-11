@@ -1,0 +1,166 @@
+# =============================================================================
+#  Matrix 사내 메신저: Synapse + PostgreSQL 16 + Element Web + Caddy
+#
+#  - 이미지 태그는 고정 버전입니다. 업그레이드 절차는 README.md 참고.
+#  - 도메인 등 값은 .env 에서 읽습니다.
+#  - 직접 `docker compose up` 하기보다 `sudo ./setup.sh` 사용을 권장합니다
+#    (비밀값/설정 생성, 권한 설정, 설정 변경 시 재시작까지 처리).
+#
+#  노출 포트:
+#    80/tcp, 443/tcp, 443/udp  → Caddy (외부)
+#    127.0.0.1:8008            → Synapse (서버 내부 전용: 관리자 API 용)
+#    8448(페더레이션)           → 없음
+# =============================================================================
+
+name: matrix
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    # 기본 postgresql.conf(initdb 생성) + RAM 기반 튜닝값(generated/postgres/tuning.conf)
+    command: ["postgres", "-c", "config_file=/etc/postgresql/base/postgresql.conf"]
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_DB: synapse
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # Synapse 요구사항: C 로케일 (정렬 규칙이 OS/libc 업데이트에 영향받지 않음)
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      TZ: ${TZ:-Asia/Seoul}
+    secrets:
+      - postgres_password
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./postgres:/etc/postgresql/base:ro
+      - ./generated/postgres:/etc/postgresql/generated:ro
+    shm_size: 512mb
+    networks: [backend]
+    healthcheck:
+      # -h 127.0.0.1: 최초 initdb 중의 임시 서버(소켓 전용)를 healthy 로 오판하지 않도록 TCP 로 확인
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U synapse -d synapse"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    stop_grace_period: 60s
+    logging: *logging
+
+  synapse:
+    image: ghcr.io/element-hq/synapse:v1.167.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # --no-secrets-in-config: 설정 파일에 비밀값이 인라인으로 들어가면 기동 거부
+    #                         (비밀값은 /run/secrets/* 파일로만 주입)
+    command:
+      - run
+      - --config-path=/config/homeserver.yaml
+      - --no-secrets-in-config
+    environment:
+      TZ: ${TZ:-Asia/Seoul}
+    secrets:
+      - registration_shared_secret
+      - macaroon_secret_key
+      - form_secret
+      - synapse_pgpass
+    volumes:
+      - ./data/synapse:/data
+      - ./generated/synapse:/config:ro
+    ports:
+      # 관리자 API 접근용. 반드시 127.0.0.1 에만 바인딩 (외부 노출 금지)
+      - "127.0.0.1:8008:8008"
+    networks: [frontend, backend]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8008/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 120s
+    logging: *logging
+
+  element:
+    image: ghcr.io/element-hq/element-web:v1.12.36
+    restart: unless-stopped
+    # 이미지의 nginx 템플릿을 그대로 쓰되 IPv6 리슨([::]) 줄만 제거한 사본을 사용.
+    # 커널 IPv6 가 꺼진 서버(ipv6.disable=1)에서도 기동되도록 하기 위함이며,
+    # Caddy→Element 통신은 내부 IPv4 망이라 기능 차이는 없음.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /tmp/nginx-templates
+        sed '/listen[[:space:]]*\[::\]/d' /etc/nginx/templates/default.conf.template \
+          > /tmp/nginx-templates/default.conf.template
+        exec /docker-entrypoint.sh "$$@"
+      - element-entrypoint
+    command: ["nginx", "-g", "daemon off;"]
+    environment:
+      ELEMENT_WEB_PORT: "8080"
+      NGINX_ENVSUBST_TEMPLATE_DIR: /tmp/nginx-templates
+    volumes:
+      - ./generated/element/config.json:/app/config.json:ro
+    networks: [frontend]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/config.json"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      synapse:
+        condition: service_started
+      element:
+        condition: service_started
+    environment:
+      MATRIX_HOST: ${MATRIX_HOST:?.env 에 MATRIX_HOST 를 설정하세요}
+      ELEMENT_HOST: ${ELEMENT_HOST:?.env 에 ELEMENT_HOST 를 설정하세요}
+      ACME_EMAIL: ${ACME_EMAIL:?.env 에 ACME_EMAIL 을 설정하세요}
+      TZ: ${TZ:-Asia/Seoul}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - ./data/caddy/data:/data       # 발급된 인증서/ACME 계정
+      - ./data/caddy/config:/config
+    networks: [frontend]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *logging
+
+networks:
+  # Caddy / Synapse / Element. Synapse 는 모바일 푸시 게이트웨이 호출을 위해 외부 통신 필요
+  frontend:
+  # Synapse ↔ PostgreSQL 전용. 외부 인터넷 차단
+  backend:
+    internal: true
+
+# 비밀값은 setup.sh 가 최초 1회 생성 (git 제외). 컨테이너에는 /run/secrets/<이름> 으로 마운트
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  registration_shared_secret:
+    file: ./secrets/synapse/registration_shared_secret
+  macaroon_secret_key:
+    file: ./secrets/synapse/macaroon_secret_key
+  form_secret:
+    file: ./secrets/synapse/form_secret
+  synapse_pgpass:
+    file: ./secrets/synapse/pgpass

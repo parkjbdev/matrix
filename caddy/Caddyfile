@@ -1,0 +1,66 @@
+# =============================================================================
+#  Caddy 리버스 프록시 + Let's Encrypt 자동 HTTPS
+#  {$VAR} 값은 docker compose 가 .env 에서 주입합니다.
+#  수정 후 적용: sudo docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+# =============================================================================
+
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# ----- Matrix 클라이언트 API -------------------------------------------------
+{$MATRIX_HOST} {
+	import security_headers
+
+	# 관리자 API: 외부 차단. 서버 내부에서 http://127.0.0.1:8008 로만 사용
+	@admin path /_synapse/admin /_synapse/admin/*
+	handle @admin {
+		respond "Forbidden" 403
+	}
+
+	# 페더레이션/키 API: 차단 (Synapse 리스너에도 없음 — 이중 차단)
+	@federation path /_matrix/federation /_matrix/federation/* /_matrix/key /_matrix/key/*
+	handle @federation {
+		respond "Federation is disabled" 403
+	}
+
+	# 클라이언트 자동 탐색 정보
+	handle /.well-known/matrix/client {
+		header Content-Type application/json
+		header Access-Control-Allow-Origin "*"
+		respond `{"m.homeserver":{"base_url":"https://{$MATRIX_HOST}"}}` 200
+	}
+
+	# 클라이언트 API, 미디어, Synapse 자체 웹페이지(비밀번호 변경 확인 등)
+	handle /_matrix/* {
+		reverse_proxy synapse:8008
+	}
+	handle /_synapse/client/* {
+		reverse_proxy synapse:8008
+	}
+
+	# 그 외 경로는 웹 메신저로 안내
+	handle {
+		redir https://{$ELEMENT_HOST}{uri} 302
+	}
+}
+
+# ----- Element Web -----------------------------------------------------------
+{$ELEMENT_HOST} {
+	import security_headers
+	header {
+		X-Frame-Options "SAMEORIGIN"
+		Content-Security-Policy "frame-ancestors 'self'"
+	}
+	encode zstd gzip
+	reverse_proxy element:8080
+}
