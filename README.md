@@ -351,6 +351,8 @@ sudo docker compose exec -T postgres psql -U synapse -c "select pg_size_pretty(p
 | HTTPS 인증서 발급 실패 | DNS A 레코드, 외부에서 80/443 접근 가능 여부(포트포워딩/보안그룹), `docker compose logs caddy`. 반복 실패 시 Let's Encrypt 발급 한도에 걸릴 수 있으니 원인을 고친 뒤 재시도 |
 | `verify.sh` 의 HTTPS 항목만 실패 | 공유기가 헤어핀 NAT 를 지원하지 않으면 서버 자신이 공인 IP 로 접속 못 함 → `sudo ./verify.sh --local` |
 | Element 에 "서비스 워커를 로드하지 못했습니다" | 브라우저가 신뢰하는 인증서(Let's Encrypt)로 접속 중인지 확인. 사설/자체서명 인증서에서는 미디어 로드가 실패함 |
+| 로그인 시 `M_LIMIT_EXCEEDED` (너무 많은 요청) | 같은 IP 에서 로그인이 몰린 경우. `templates/homeserver.yaml` 의 `rc_login.address` 를 올리고 `sudo ./setup.sh` (사무실 NAT 공유 IP 를 고려해 이미 기본값보다 완화됨). 비밀번호를 여러 번 틀린 계정은 계정별 제한이라 몇 분 뒤 풀림 |
+| 동료 검색에서 "영희" 로는 "이영희" 가 안 나옴 | 사용자 검색(PostgreSQL 전문 검색)은 **단어 앞부분 일치**만 됩니다. 성으로 시작하는 이름("이영", "이영희")이나 아이디("lee")로 검색하도록 안내. 표시 이름을 "이영희 (개발팀)" 처럼 지으면 부서명도 별도 단어가 되어 "개발" 로 부서원 검색 가능 |
 | element 컨테이너가 재시작 반복 | `docker compose logs element`. nginx IPv6 문제는 compose.yaml 에서 이미 회피됨 |
 | 로그인 후 "복구 키" 안내 | 정상. 종단간 암호화(E2EE) 대화 복구용. **모든 기기와 복구 키를 잃으면 이전 암호화 대화는 관리자도 복구 불가** → 사용자에게 복구 키 보관을 안내 |
 
