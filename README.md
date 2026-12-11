@@ -159,6 +159,54 @@ Element Web 은 이미 서버 주소가 설정되어 있어 그대로 동작합�
 {"m.homeserver":{"base_url":"https://matrix.example.com"}}
 ```
 
+### 도메인 없이 PC 에서 시험해 보기 (`*.localhost`)
+`.localhost` 로 끝나는 이름은 브라우저와 curl 이 DNS 없이 자기 PC(127.0.0.1)로 연결하고,
+Caddy 는 이런 이름에 Let's Encrypt 대신 **자체 인증서**를 자동으로 발급합니다. 따라서 Caddyfile 을 고치지 않고
+`.env` 만 바꿔서 띄울 수 있습니다. Ubuntu 등 리눅스(80/443 포트가 비어 있어야 함)에서 시험했습니다.
+macOS 에서는 스크립트가 동작하지 않습니다.
+
+```bash
+sudo git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test   # 실제 설치(/opt/matrix)와 다른 폴더
+cd /opt/matrix-test && sudo cp .env.example .env && sudo nano .env
+```
+
+`.env` 에서 바꿀 값:
+
+```ini
+SERVER_NAME=matrix.localhost
+MATRIX_HOST=matrix.localhost
+ELEMENT_HOST=chat.localhost
+ACME_EMAIL=admin@matrix.localhost      # 쓰이지 않지만 형식 검사를 통과해야 함
+EXPECTED_USERS=5
+BACKUP_DIR=/opt/matrix-test/backups
+```
+
+```bash
+sudo PUBLIC_IP=127.0.0.1 ./setup.sh --yes     # DNS 경고에 자동 동의
+sudo ./add-user.sh admin --admin --random-password
+sudo ./verify.sh --local                      # 36개 항목
+```
+
+브라우저가 이 자체 인증서를 믿도록 등록해야 Element 가 서버에 접속합니다.
+
+```bash
+sudo cp data/caddy/data/caddy/pki/authorities/local/root.crt ~/caddy-local-root.crt
+sudo chown "$USER" ~/caddy-local-root.crt
+```
+
+Chrome: 설정 → 개인정보 보호 및 보안 → 보안 → 인증서 관리 → 인증 기관 → 가져오기
+(웹사이트 식별 신뢰에 체크). Firefox: 설정 → 개인 정보 및 보안 → 인증서 보기 → 인증 기관 → 가져오기.
+그다음 `https://chat.localhost` 에 접속합니다.
+
+주의:
+
+- **시험용 데이터는 실제 서버로 옮길 수 없습니다.** SERVER_NAME 이 다르기 때문입니다. 실제 설치는 새 폴더에서 새로 하세요.
+  같은 폴더에서 SERVER_NAME 만 바꾸면 `setup.sh` 가 중단합니다(의도된 동작).
+- 휴대폰에서는 접속할 수 없습니다(`localhost` 는 각 기기 자신을 가리킴).
+- 시험이 끝나면 `sudo docker compose down` 으로 멈춥니다. 그다음 `/opt/matrix-test` 폴더를 지우면 시험 데이터와 인증서가 사라집니다.
+  브라우저에 등록한 인증서도 삭제하세요. 이 인증 기관의 개인키(같은 폴더의 `root.key`)를 얻은 사람은
+  그 브라우저가 믿는 가짜 인증서를 아무 사이트 이름으로나 만들 수 있습니다.
+
 ---
 
 ## 3. 계정 관리

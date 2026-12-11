@@ -10,6 +10,9 @@
 # =============================================================================
 # shellcheck source=lib/common.sh
 source "$(dirname "$(readlink -f "$0")")/lib/common.sh"
+# 점검 스크립트는 중간에 명령이 실패해도 멈추지 않고 끝까지 [FAIL] 로 보고해야 한다.
+# (common.sh 의 set -e 를 그대로 두면 조회 실패 시 아무 메시지 없이 종료됨)
+set +e
 
 LOCAL=false
 for arg in "$@"; do
@@ -31,6 +34,12 @@ CURL=(curl -sS --max-time 10)
 if $LOCAL; then
 	CURL+=(--resolve "$MATRIX_HOST:443:127.0.0.1" --resolve "$ELEMENT_HOST:443:127.0.0.1"
 		--resolve "$MATRIX_HOST:80:127.0.0.1" --resolve "$ELEMENT_HOST:80:127.0.0.1")
+fi
+# *.localhost 시험 설치: Caddy 가 Let's Encrypt 대신 자체 인증 기관으로 발급하므로 그 인증서로 검증
+LOCAL_CA=$ROOT/data/caddy/data/caddy/pki/authorities/local/root.crt
+if [[ $MATRIX_HOST == *.localhost && -r $LOCAL_CA ]]; then
+	CURL+=(--cacert "$LOCAL_CA")
+	info "*.localhost 시험 설치: Caddy 자체 인증서($LOCAL_CA)로 검증"
 fi
 # http_code [curl 옵션] <url> → HTTP 상태코드 (접속 실패 시 000)
 http_code() { "${CURL[@]}" -o /dev/null -w '%{http_code}' "$@" 2>/dev/null || true; }

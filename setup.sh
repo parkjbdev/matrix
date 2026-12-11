@@ -125,7 +125,7 @@ check_dns() {
 	if [[ -n $pub ]]; then
 		info "이 서버의 공인 IPv4: $pub"
 	else
-		warn "공인 IP 확인 실패 → DNS 비교를 건너뜀 (PUBLIC_IP=x.x.x.x 로 지정 가능)"
+		warn "공인 IP 확인 실패 → DNS 비교를 건너뜀 (sudo PUBLIC_IP=x.x.x.x ./setup.sh 로 지정 가능)"
 	fi
 	command -v dig >/dev/null 2>&1 || info "dig 없음 → getent 로 조회 (bind9-dnsutils 설치 시 더 정확)"
 	for host in $(printf '%s\n' "$MATRIX_HOST" "$ELEMENT_HOST" "$SERVER_NAME" | awk '!seen[$0]++'); do
