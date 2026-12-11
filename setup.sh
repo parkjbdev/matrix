@@ -61,8 +61,9 @@ check_system() {
 	os=$( (. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}") || echo unknown)
 	info "OS: $os"
 	[[ $os == Ubuntu* ]] || warn "Ubuntu 가 아닙니다 (동작할 수 있으나 검증되지 않음)"
-	cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//')
-	info "CPU: ${cpu:-unknown} ($(nproc) 스레드)"
+	# ARM(aarch64) 의 /proc/cpuinfo 에는 'model name' 줄이 없다 → grep 실패가 set -e 로 번지지 않게 || true
+	cpu=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ *//') || true
+	info "CPU: ${cpu:-$(uname -m)} ($(nproc) 스레드)"
 
 	MEM_MB=$(($(awk '/^MemTotal:/{print $2}' /proc/meminfo) / 1024))
 	info "RAM: ${MEM_MB} MiB"

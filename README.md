@@ -164,7 +164,8 @@ Element Web 은 이미 서버 주소가 설정되어 있어 그대로 동작합�
 `.localhost` 로 끝나는 이름은 브라우저와 curl 이 DNS 없이 자기 PC(127.0.0.1)로 연결하고,
 Caddy 는 이런 이름에 Let's Encrypt 대신 **자체 인증서**를 자동으로 발급합니다. 따라서 Caddyfile 을 고치지 않고
 `.env` 만 바꿔서 띄울 수 있습니다. Ubuntu 등 리눅스(80/443 포트가 비어 있어야 함)에서 시험했습니다.
-macOS 에서는 스크립트가 동작하지 않습니다.
+스크립트는 리눅스 전용이라 macOS 에서는 안내 메시지를 띄우고 바로 멈춥니다. Mac 에서는 아래
+'macOS 에서 시험하기' 처럼 리눅스 머신 안에서 실행하세요.
 
 ```bash
 sudo git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test   # 실제 설치(/opt/matrix)와 다른 폴더
@@ -206,6 +207,42 @@ Chrome: 설정 → 개인정보 보호 및 보안 → 보안 → 인증서 관�
 - 시험이 끝나면 `sudo docker compose down` 으로 멈춥니다. 그다음 `/opt/matrix-test` 폴더를 지우면 시험 데이터와 인증서가 사라집니다.
   브라우저에 등록한 인증서도 삭제하세요. 이 인증 기관의 개인키(같은 폴더의 `root.key`)를 얻은 사람은
   그 브라우저가 믿는 가짜 인증서를 아무 사이트 이름으로나 만들 수 있습니다.
+
+#### macOS 에서 시험하기 (OrbStack 리눅스 머신)
+[OrbStack](https://orbstack.dev) 으로 Ubuntu 머신을 하나 만들고 그 안에서 위 절차를 그대로 실행합니다.
+Docker·이미지·DB·인증서가 모두 머신 안에만 생기므로 머신을 지우면 깨끗이 정리됩니다.
+Apple Silicon(arm64) Mac 에서 시험했습니다. Mac 의 80/443 포트가 비어 있어야 합니다.
+
+```bash
+# Mac 터미널
+orb create ubuntu:noble matrix-test
+orb -m matrix-test -u root bash        # 머신 안의 root 셸
+```
+
+머신 안에서 '1. 사전 준비' 의 Docker 설치 명령을 실행한 뒤 이어서 진행합니다 (root 셸이므로 `sudo` 는 생략).
+
+```bash
+# 머신 안 (root)
+git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test
+cd /opt/matrix-test && cp .env.local .env
+PUBLIC_IP=127.0.0.1 ./setup.sh --yes
+./add-user.sh admin --admin --random-password
+./verify.sh --local
+```
+
+OrbStack 이 머신의 80/443 을 Mac 으로 넘겨 주므로 Mac 브라우저에서 바로 `https://chat.localhost` 로 접속합니다.
+인증서는 Mac 터미널에서 아래처럼 꺼내 위 방법대로 브라우저에 등록합니다. Firefox 는 자체 인증서 저장소를 쓰므로
+Mac 시스템 설정(키체인)을 건드리지 않아 시험용으로 알맞습니다.
+
+```bash
+orb -m matrix-test -u root cat /opt/matrix-test/data/caddy/data/caddy/pki/authorities/local/root.crt > ~/caddy-local-root.crt
+```
+
+주의:
+
+- OrbStack 은 80/443 을 Mac 의 **모든 네트워크 주소**로 넘깁니다(8008 은 Mac 안 127.0.0.1 에만).
+  같은 Wi-Fi 등 같은 네트워크의 기기가 접속할 수 있으니 쓰지 않을 때는 `orb stop matrix-test` 로 멈추세요.
+- 정리: `orb delete matrix-test` 로 머신째 지웁니다. `~/caddy-local-root.crt` 와 브라우저에 등록한 인증서도 삭제하세요.
 
 ---
 

@@ -3,6 +3,14 @@
 #  공통 함수 — setup.sh / add-user.sh / backup.sh / verify.sh 에서 source
 # =============================================================================
 
+# 리눅스 서버 전용 (/proc, root 그룹, bash 4 이상 등을 전제로 함).
+# macOS 등에서는 사전 점검 도중 아무 메시지 없이 종료되므로, 시작하자마자 안내하고 멈춘다.
+if [[ $(uname -s) != Linux ]]; then
+	printf '[FAIL] 이 스크립트는 리눅스 서버 전용입니다 (현재 OS: %s).\n' "$(uname -s)" >&2
+	printf '       macOS 등에서 시험하려면 리눅스 VM 안에서 실행하세요 (README "도메인 없이 PC 에서 시험해 보기").\n' >&2
+	exit 1
+fi
+
 set -Eeuo pipefail
 # 생성 설정 파일은 컨테이너 사용자(synapse 991, nginx 101, postgres 70)가 읽어야 하므로 022.
 # 비밀값은 생성 시 별도로 077/600 을 적용한다.
