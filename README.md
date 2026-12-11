@@ -26,6 +26,79 @@ Docker Compose 로 운영하는 **페더레이션 없는 사내 전용** Matrix 
 | Element Web | `ghcr.io/element-hq/element-web:v1.12.36` |
 | Caddy | `caddy:2.11.9-alpine` |
 
+## 빠른 시작
+
+| 하려는 것 | 어디서 | 자세한 설명 |
+|---|---|---|
+| 실제 서버 설치 | 리눅스(Ubuntu) 서버 | [2. 설치](#2-설치) |
+| 도메인 없이 시험 | 리눅스 PC | [도메인 없이 PC 에서 시험해 보기](#도메인-없이-pc-에서-시험해-보기-localhost) |
+| 도메인 없이 시험 | Mac | [macOS 에서 시험하기](#macos-에서-시험하기-orbstack-리눅스-머신) |
+
+- 어느 경우든 Docker 가 필요합니다: [설치 명령](#docker-설치-없을-때만-공식-저장소).
+- 스크립트(`setup.sh`, `add-user.sh`, `backup.sh`, `verify.sh`)는 **리눅스 전용**입니다.
+  Mac 에서 직접 실행하면 안내를 띄우고 멈추므로, Mac 에서는 리눅스 머신(OrbStack) 안에서 실행합니다.
+- `docker compose up` 을 직접 실행하지 말고 `setup.sh` 를 쓰세요. 비밀값(`secrets/`)과 설정(`generated/`)을
+  `setup.sh` 가 만들기 때문에, 바로 `docker compose up` 하면 `secrets/postgres_password` 가 없다는 오류가 납니다.
+
+### 실제 서버 (리눅스)
+준비: 80/443 개방, `MATRIX_HOST`·`ELEMENT_HOST` 의 DNS A 레코드 → 이 서버 공인 IP.
+
+```bash
+sudo git clone https://github.com/parkjbdev/matrix.git /opt/matrix
+cd /opt/matrix
+sudo cp .env.example .env && sudo nano .env    # SERVER_NAME, MATRIX_HOST, ELEMENT_HOST, ACME_EMAIL, EXPECTED_USERS
+sudo ./setup.sh --check                         # 사전 점검만 (변경 없음)
+sudo ./setup.sh                                 # 설치·기동
+sudo ./add-user.sh admin --admin --random-password
+sudo ./verify.sh                                # 서버가 자기 공인 IP 로 접속하지 못하면 --local
+```
+
+`https://ELEMENT_HOST` 로 접속합니다. 인증서는 Let's Encrypt 로 자동 발급됩니다. **`SERVER_NAME` 은 설치 후 바꿀 수 없습니다.**
+
+### 리눅스 PC 에서 시험 (`*.localhost`)
+
+```bash
+sudo git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test   # 실제 설치와 다른 폴더
+cd /opt/matrix-test && sudo cp .env.local .env
+sudo PUBLIC_IP=127.0.0.1 ./setup.sh --yes
+sudo ./add-user.sh admin --admin --random-password
+sudo ./verify.sh --local
+sudo cp data/caddy/data/caddy/pki/authorities/local/root.crt ~/caddy-local-root.crt
+sudo chown "$USER" ~/caddy-local-root.crt
+```
+
+`~/caddy-local-root.crt` 를 브라우저의 인증 기관에 가져온 뒤 `https://chat.localhost` 로 접속합니다.
+정리: `sudo docker compose down` → `/opt/matrix-test` 삭제 → 브라우저에 등록한 인증서 삭제.
+
+### Mac 에서 시험 (OrbStack)
+
+```bash
+# Mac 터미널
+orb create ubuntu:noble matrix-test
+orb -m matrix-test -u root bash        # 머신 안 root 셸로 들어감
+```
+
+```bash
+# 머신 안 (root): Docker 설치 명령을 먼저 실행한 뒤 (sudo 생략 가능)
+git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test
+cd /opt/matrix-test && cp .env.local .env
+PUBLIC_IP=127.0.0.1 ./setup.sh --yes
+./add-user.sh admin --admin --random-password
+./verify.sh --local
+exit
+```
+
+```bash
+# Mac 터미널: 인증서 꺼내기
+orb -m matrix-test -u root cat /opt/matrix-test/data/caddy/data/caddy/pki/authorities/local/root.crt > ~/caddy-local-root.crt
+```
+
+인증서를 Firefox(설정 → 개인 정보 및 보안 → 인증서 보기 → 인증 기관 → 가져오기)에 등록한 뒤
+Mac 브라우저에서 `https://chat.localhost` 로 접속합니다. Firefox 는 자체 저장소를 써서 Mac 키체인을 건드리지 않습니다.
+
+- 쓰지 않을 때는 `orb stop matrix-test` 로 멈추세요. 80/443 이 Mac 의 모든 네트워크 주소로 열려 같은 Wi-Fi 의 기기도 접속할 수 있습니다.
+- 끝나면 `orb delete matrix-test` 로 머신째 지우고(Docker·이미지·DB·인증서 모두 삭제), `~/caddy-local-root.crt` 와 Firefox 에 등록한 인증서도 삭제합니다.
+
 ## 보안 설계 요약
 
 | 항목 | 방법 |
