@@ -22,8 +22,13 @@ load_env
 validate_env
 umask 077
 
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
+# 백업 디렉터리는 없을 때만 만든다(700). 이미 있는 디렉터리의 권한은 바꾸지 않는다
+# (NAS 마운트 등 다른 용도와 함께 쓰는 곳일 수 있음). 개별 백업은 umask 077 로 만들어져
+# 상위 디렉터리 권한과 무관하게 root 만 읽을 수 있다.
+[[ -d $BACKUP_DIR ]] || mkdir -p -m 700 -- "$BACKUP_DIR"
+if [[ -n $(find "$BACKUP_DIR" -maxdepth 0 \( ! -user root -o -perm /022 \) 2>/dev/null) ]]; then
+	warn "백업 디렉터리를 root 외의 사용자가 쓸 수 있습니다: $BACKUP_DIR (백업 바꿔치기·삭제 위험)"
+fi
 
 # 동시 실행 방지
 exec 9>"$ROOT/.backup.lock"
@@ -65,7 +70,7 @@ for f in "${cfg[@]}"; do
 done
 # 구성 파일/스크립트 (git 에도 있지만, 백업만으로 복구 가능하도록 함께 보관)
 for f in compose.yaml compose.override.yaml caddy postgres templates generated lib \
-	setup.sh add-user.sh backup.sh verify.sh .env.example README.md; do
+	setup.sh add-user.sh backup.sh verify.sh .env.example README.md SECURITY.md; do
 	[[ -e $f ]] && cfg+=("$f")
 done
 tar --numeric-owner -czf "$work/config.tar.gz" "${cfg[@]}"
@@ -116,8 +121,9 @@ while IFS= read -r d; do
 	info "보관기간(${BACKUP_RETENTION_DAYS}일) 경과 삭제: $name"
 done < <(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
 	-regex '.*/[0-9]{8}-[0-9]{6}' | sort)
-# 실패로 남은 .partial (하루 이상 지난 것)
-find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*.partial' -mtime +0 -exec rm -rf -- '{}' + 2>/dev/null || true
+# 실패로 남은 미완성 백업 (이 스크립트가 만든 이름 형식이고 하루 이상 지난 것만)
+find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+	-regex '.*/[0-9]{8}-[0-9]{6}\.partial' -mtime +0 -exec rm -rf -- '{}' + 2>/dev/null || true
 
 count=$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}-[0-9]{6}' | wc -l)
 ok "보관 중인 백업 ${count}개 (삭제 ${removed}개), 전체 사용량 $(du -sh "$BACKUP_DIR" | cut -f1)"

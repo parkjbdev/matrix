@@ -10,7 +10,7 @@ Docker Compose 로 운영하는 **페더레이션 없는 사내 전용** Matrix 
                  └──┬─────┬──┘
    MATRIX_HOST      │     │      ELEMENT_HOST
           ┌─────────▼┐   ┌▼────────────┐
-          │ Synapse  │   │ Element Web │
+          │ Synapse  │   │ Element Web │  (web: 외부 차단 내부망, Synapse·DB 와 분리)
           └────┬─────┘   └─────────────┘
                │  (backend: 외부 차단 내부망)
           ┌────▼──────────┐
@@ -32,10 +32,16 @@ Docker Compose 로 운영하는 **페더레이션 없는 사내 전용** Matrix 
 |---|---|
 | 페더레이션 차단 | `federation_domain_whitelist: []`, `trusted_key_servers: []`, 리스너에 federation 리소스 없음, 8448 미게시, Caddy 에서 `/_matrix/federation`·`/_matrix/key` 403 |
 | 공개 가입 금지 | `enable_registration: false`. 계정은 `add-user.sh` 로 관리자만 생성 |
-| 관리자 API | Caddy 에서 `/_synapse/admin` 403. 서버 내부 `127.0.0.1:8008` 로만 접근 |
+| 관리자 API | Caddy 에서 `/_synapse/admin` 403 (인코딩한 `..` 로 차단을 비켜 가려는 요청은 400). 서버 내부 `127.0.0.1:8008` 로만 접근 |
+| 로그인 없는 조회 | 방 이름·주제·인원수, 방 별칭 조회는 로그인한 사용자만 (Matrix 기본은 로그인 없이도 응답) |
+| 종단간 암호화 | 비공개 방·1:1 대화는 서버가 항상 암호화를 켬. 서버(DB·백업·관리자)에서도 내용을 읽을 수 없음 |
 | 비밀값 | 최초 1회 `secrets/` 에 생성(권한 600, git 제외). Synapse 는 `--no-secrets-in-config` 로 실행되어 설정 파일에 비밀값이 들어가면 기동 거부. 비밀번호는 명령행 인자/로그에 남지 않음 |
 | DB | 외부 인터넷이 차단된 내부망(`backend`)에만 연결, 포트 미게시 |
-| 외부 데이터 유출 | Element 의 통합 관리자(scalar)·ID 서버·분석 비활성, 푸시 알림에 본문 미포함 |
+| 컨테이너 | 전부 `no-new-privileges`. Caddy 는 80/443 바인딩 권한만 보유, Element 는 별도 내부망(`web`) |
+| 로그 | DB 로그에 쿼리 문장을 남기지 않고, 프록시 로그에서는 주소에 실린 토큰을 가림 |
+| 외부 데이터 유출 | 웹 메신저가 이 서버 외의 서버에 접속하지 못하게 브라우저 정책(CSP)으로 제한. 통합 관리자(scalar)·ID 서버·분석·외부 화상회의(Jitsi) 비활성, 푸시 알림에 본문 미포함 |
+
+점검 결과, 암호화가 지켜 주는 범위, 남은 위험, **운영 지침**은 [SECURITY.md](SECURITY.md) 에 정리했습니다.
 
 ## 디렉터리 구조
 
@@ -46,7 +52,8 @@ Docker Compose 로 운영하는 **페더레이션 없는 사내 전용** Matrix 
 ├── setup.sh                  설치/재구성 (멱등)
 ├── add-user.sh               계정 생성
 ├── backup.sh                 백업 (DB + 키/설정 + 미디어, 14일 보관)
-├── verify.sh                 설치 상태 점검 (읽기 전용)
+├── verify.sh                 설치 상태·보안 설정 점검 (읽기 전용)
+├── SECURITY.md               보안 점검 결과와 운영 지침
 ├── lib/common.sh             스크립트 공통 함수
 ├── templates/                ★ 설정 원본: 수정은 여기서
 │   ├── homeserver.yaml       Synapse 설정
@@ -166,23 +173,40 @@ sudo ./add-user.sh admin2 --admin                  # 서버 관리자
 사용자는 Element 설정에서 표시 이름(한글 가능)과 비밀번호를 바꿀 수 있습니다.
 
 ### 관리자 API (서버 내부에서만)
-관리자 계정의 액세스 토큰이 필요합니다 (Element → 설정 → 도움말 및 정보 → 고급 → 액세스 토큰, 또는 아래).
+관리자 계정의 액세스 토큰이 필요합니다. Element 의 설정 → 도움 & 정보 → 고급 → 액세스 토큰에서 복사하거나,
+서버에서 아래처럼 임시로 발급받아 쓰고 끝나면 로그아웃하세요. 토큰은 관리자 권한 그 자체이므로
+파일·메신저·셸 기록에 남기지 마세요.
 
 ```bash
-read -r -s -p "admin 비밀번호: " PW; echo
-TOKEN=$(curl -s -X POST http://127.0.0.1:8008/_matrix/client/v3/login -H 'Content-Type: application/json' \
-  -d "{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"admin\"},\"password\":\"$PW\"}" \
-  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])'); unset PW
+# 임시 토큰 발급 (비밀번호는 화면에 보이지 않게 입력)
+TOKEN=$(python3 - <<'EOF'
+import getpass, json, urllib.request
+body = json.dumps({"type": "m.login.password",
+                   "identifier": {"type": "m.id.user", "user": "admin"},
+                   "password": getpass.getpass("admin 비밀번호: ")}).encode()
+req = urllib.request.Request("http://127.0.0.1:8008/_matrix/client/v3/login", body,
+                             {"Content-Type": "application/json"})
+print(json.load(urllib.request.urlopen(req))["access_token"])
+EOF
+)
 S=$(cat /opt/matrix/data/synapse/.server_name)
+A=http://127.0.0.1:8008/_synapse/admin
+api() { curl -sS -w '\n' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
 
-# 사용자 목록
-curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8008/_synapse/admin/v2/users?limit=100"
-# 비밀번호 초기화 (모든 기기 로그아웃)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8008/_synapse/admin/v1/reset_password/@hong.gildong:$S" \
-  -d '{"new_password":"새비밀번호123!","logout_devices":true}'
-# 퇴사자 계정 비활성화
-curl -s -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8008/_synapse/admin/v1/deactivate/@hong.gildong:$S" \
-  -d '{"erase":false}'
+# 사용자 목록 (비활성 계정 포함)
+api "$A/v2/users?limit=100&deactivated=true"
+# 특정 사용자의 로그인 기기 / 최근 접속 IP
+api "$A/v2/users/@hong.gildong:$S/devices"
+api "$A/v1/whois/@hong.gildong:$S"
+# 비밀번호 초기화 + 모든 기기 로그아웃 (기기 분실, 계정 도용 의심)
+NEWPW=$(openssl rand -base64 18)
+api -X POST "$A/v1/reset_password/@hong.gildong:$S" \
+  -d "{\"new_password\":\"$NEWPW\",\"logout_devices\":true}" && echo "임시 비밀번호: $NEWPW"
+# 퇴사자 계정 비활성화 (즉시 모든 기기 로그아웃, 같은 아이디 재사용 불가)
+api -X POST "$A/v1/deactivate/@hong.gildong:$S" -d '{"erase":false}'
+
+# 끝나면 임시 토큰 폐기
+api -X POST http://127.0.0.1:8008/_matrix/client/v3/logout; unset TOKEN NEWPW
 ```
 API 문서: https://element-hq.github.io/synapse/latest/usage/administration/admin_api/
 
@@ -195,7 +219,7 @@ API 문서: https://element-hq.github.io/synapse/latest/usage/administration/adm
 | 도메인 외 값(업로드 크기 등) | `.env` | `sudo ./setup.sh` |
 | Synapse 옵션 | `templates/homeserver.yaml` | `sudo ./setup.sh` (synapse 만 재시작) |
 | Element 옵션 | `templates/element-config.json` | `sudo ./setup.sh` (element 만 재시작) |
-| 프록시/헤더 | `caddy/Caddyfile` | `sudo ./setup.sh` (무중단 reload) |
+| 프록시/헤더 | `caddy/Caddyfile` | `sudo ./setup.sh` (무중단 reload) 후 `sudo ./verify.sh` 로 차단 규칙 확인 |
 | 로컬 전용 compose 조정 | `compose.override.yaml` (새로 만들기) | `sudo ./setup.sh` |
 
 `generated/` 의 파일은 매번 덮어써집니다 (직전 내용은 `*.prev` 로 남음). 직접 수정하지 마세요.
@@ -342,7 +366,17 @@ du -sh data/* backups                          # 디스크 사용량
 sudo docker compose exec -T postgres psql -U synapse -c "select pg_size_pretty(pg_database_size('synapse'))"
 ```
 
-컨테이너 로그는 Docker `local` 드라이버로 서비스당 20MB×5개까지만 보관됩니다.
+컨테이너 로그는 Docker `local` 드라이버로 서비스당 20MB×5개까지만 보관됩니다 (접속 기록이 남는 Synapse 는 20MB×25개).
+컨테이너를 새로 만들면(업그레이드, `compose.yaml` 변경) 그 컨테이너의 이전 로그는 사라집니다.
+PostgreSQL 의 느린 쿼리 로그는 꺼 두었습니다 (쿼리 값이 로그에 그대로 남아 토큰·메시지 내용이 섞일 수 있음).
+성능 문제를 추적할 때만 잠시 켜세요:
+
+```bash
+sudo docker compose exec -T postgres psql -U synapse -c "ALTER SYSTEM SET log_min_duration_statement = 2000" -c "SELECT pg_reload_conf()"
+sudo docker compose logs -f postgres     # 2초 이상 걸린 쿼리가 보임
+sudo docker compose exec -T postgres psql -U synapse -c "ALTER SYSTEM RESET log_min_duration_statement" -c "SELECT pg_reload_conf()"
+```
+
 서버 재부팅 시 컨테이너는 자동 시작됩니다 (`restart: unless-stopped`, Docker 서비스가 enable 상태여야 함).
 
 | 증상 | 확인 |
@@ -351,13 +385,20 @@ sudo docker compose exec -T postgres psql -U synapse -c "select pg_size_pretty(p
 | HTTPS 인증서 발급 실패 | DNS A 레코드, 외부에서 80/443 접근 가능 여부(포트포워딩/보안그룹), `docker compose logs caddy`. 반복 실패 시 Let's Encrypt 발급 한도에 걸릴 수 있으니 원인을 고친 뒤 재시도 |
 | `verify.sh` 의 HTTPS 항목만 실패 | 공유기가 헤어핀 NAT 를 지원하지 않으면 서버 자신이 공인 IP 로 접속 못 함 → `sudo ./verify.sh --local` |
 | Element 에 "서비스 워커를 로드하지 못했습니다" | 브라우저가 신뢰하는 인증서(Let's Encrypt)로 접속 중인지 확인. 사설/자체서명 인증서에서는 미디어 로드가 실패함 |
-| 로그인 시 `M_LIMIT_EXCEEDED` (너무 많은 요청) | 같은 IP 에서 로그인이 몰린 경우. `templates/homeserver.yaml` 의 `rc_login.address` 를 올리고 `sudo ./setup.sh` (사무실 NAT 공유 IP 를 고려해 이미 기본값보다 완화됨). 비밀번호를 여러 번 틀린 계정은 계정별 제한이라 몇 분 뒤 풀림 |
+| 로그인 시 `M_LIMIT_EXCEEDED` (너무 많은 요청) | 같은 IP 에서 로그인이 몰린 경우. `templates/homeserver.yaml` 의 `rc_login.address` 를 올리고 `sudo ./setup.sh` (사무실 NAT 공유 IP 를 고려해 이미 기본값보다 완화됨). 비밀번호를 연속 3번 틀린 계정은 계정별 제한에 걸리며 몇 초 뒤 풀림. 틀린 적이 없는데 반복되면 누군가 그 계정에 비밀번호를 대입하는 중일 수 있음 → [SECURITY.md](SECURITY.md) 의 '로그 점검' |
 | 동료 검색에서 "영희" 로는 "이영희" 가 안 나옴 | 사용자 검색(PostgreSQL 전문 검색)은 **단어 앞부분 일치**만 됩니다. 성으로 시작하는 이름("이영", "이영희")이나 아이디("lee")로 검색하도록 안내. 표시 이름을 "이영희 (개발팀)" 처럼 지으면 부서명도 별도 단어가 되어 "개발" 로 부서원 검색 가능 |
 | element 컨테이너가 재시작 반복 | `docker compose logs element`. nginx IPv6 문제는 compose.yaml 에서 이미 회피됨 |
+| 3명 이상인 방에 통화 버튼이 없음 | 의도된 동작. Element 의 그룹 통화는 기본적으로 외부 화상회의 서버(meet.element.io)를 쓰므로 웹 메신저에서 꺼 두었습니다(`UIFeature.widgets: false` + CSP). 1:1 통화는 그대로 됩니다. 아래 '범위 밖' 참고 |
+| 방을 만들 때 암호화를 끌 수 없음 | 의도된 동작. `templates/homeserver.yaml` 의 `encryption_enabled_by_default_for_room_type: invite` 가 비공개 방 암호화를 강제합니다. 사용자 선택에 맡기려면 `off` 로 바꾸고 `sudo ./setup.sh` (이미 만든 방은 그대로) |
+| 암호화된 방에서 검색이 안 됨 | 서버가 내용을 볼 수 없어 서버 검색이 불가능합니다. 웹 브라우저판은 암호화방 검색을 지원하지 않으며, Element 데스크톱 앱은 PC 안에 색인을 만들어 검색합니다 |
+| 브라우저 콘솔에 `Content Security Policy` 오류 | 웹 메신저가 이 서버 밖으로 접속하려다 막힌 것입니다. 직접 붙인 외부 서비스(자체 Jitsi 등)라면 `caddy/Caddyfile` 의 `Content-Security-Policy` 에 그 호스트를 추가 |
 | 로그인 후 "복구 키" 안내 | 정상. 종단간 암호화(E2EE) 대화 복구용. **모든 기기와 복구 키를 잃으면 이전 암호화 대화는 관리자도 복구 불가** → 사용자에게 복구 키 보관을 안내 |
 
 ### 이 구성의 범위 밖 (필요 시 별도 구축)
-- **음성/영상 통화**: 1:1 통화는 TURN 서버(coturn) 없이는 NAT 너머에서 실패할 수 있습니다. 그룹 통화는 Element 기본값인
-  공개 Jitsi(meet.element.io)를 사용하므로 사내 정책상 외부 서비스 사용이 불가하면 `templates/element-config.json` 에서 조정하세요.
+- **음성/영상 통화**: 1:1 통화는 기기끼리 직접 연결하므로 TURN 서버(coturn) 없이는 서로 다른 네트워크 사이에서 실패할 수 있습니다.
+  그룹 통화(3명 이상)는 Element 기본값이 외부 화상회의 서버(meet.element.io)라서 웹 메신저에서는 꺼 두었습니다.
+  쓰려면 자체 Jitsi 를 세운 뒤 `templates/element-config.json` 에 `"jitsi": {"preferred_domain": "jitsi.example.com"}` 를 넣고
+  `"UIFeature.widgets"` 를 `true` 로 바꾸고, `caddy/Caddyfile` 의 CSP(`connect-src`, `frame-src`)에 그 호스트를 추가하세요.
+  데스크톱·모바일 앱은 서버 설정으로 막을 수 없습니다 → [SECURITY.md](SECURITY.md) 의 '남은 위험'.
 - **이메일**(비밀번호 재설정 메일, 알림 메일), **SSO/LDAP 로그인**, Matrix Authentication Service(Element X 의 OIDC 로그인).
 - **링크 미리보기**: 기본 꺼짐(`url_preview_enabled: false`). 켤 경우 SSRF 방지용 IP 차단 목록을 함께 설정하세요.

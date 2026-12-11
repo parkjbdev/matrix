@@ -27,6 +27,7 @@
         "UIFeature.identityServer": false,
         "UIFeature.thirdPartyId": false,
         "UIFeature.feedback": false,
-        "UIFeature.shareSocial": false
+        "UIFeature.shareSocial": false,
+        "UIFeature.widgets": false
     }
 }

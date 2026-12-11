@@ -20,6 +20,14 @@ x-logging: &logging
     max-size: "20m"
     max-file: "5"
 
+# Synapse 로그에는 접속 기록(누가·언제·어느 IP 에서, 로그인 실패 포함)이 남아 사고 조사에 쓰인다.
+# 다른 서비스보다 길게 보관한다 (20MB×25 = 압축 전 약 500MB, 지난 파일은 압축 저장).
+x-logging-synapse: &logging_synapse
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "25"
+
 services:
   postgres:
     image: postgres:16.16-alpine
@@ -41,6 +49,7 @@ services:
       - ./generated/postgres:/etc/postgresql/generated:ro
     shm_size: 512mb
     networks: [backend]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       # -h 127.0.0.1: 최초 initdb 중의 임시 서버(소켓 전용)를 healthy 로 오판하지 않도록 TCP 로 확인
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U synapse -d synapse"]
@@ -77,13 +86,14 @@ services:
       # 관리자 API 접근용. 반드시 127.0.0.1 에만 바인딩 (외부 노출 금지)
       - "127.0.0.1:8008:8008"
     networks: [frontend, backend]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8008/health"]
       interval: 15s
       timeout: 5s
       retries: 4
       start_period: 120s
-    logging: *logging
+    logging: *logging_synapse
 
   element:
     image: ghcr.io/element-hq/element-web:v1.12.36
@@ -106,7 +116,9 @@ services:
       NGINX_ENVSUBST_TEMPLATE_DIR: /tmp/nginx-templates
     volumes:
       - ./generated/element/config.json:/app/config.json:ro
-    networks: [frontend]
+    networks: [web]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/config.json"]
       interval: 30s
@@ -124,6 +136,7 @@ services:
       element:
         condition: service_started
     environment:
+      SERVER_NAME: ${SERVER_NAME:?.env 에 SERVER_NAME 을 설정하세요}
       MATRIX_HOST: ${MATRIX_HOST:?.env 에 MATRIX_HOST 를 설정하세요}
       ELEMENT_HOST: ${ELEMENT_HOST:?.env 에 ELEMENT_HOST 를 설정하세요}
       ACME_EMAIL: ${ACME_EMAIL:?.env 에 ACME_EMAIL 을 설정하세요}
@@ -136,7 +149,11 @@ services:
       - ./caddy:/etc/caddy:ro
       - ./data/caddy/data:/data       # 발급된 인증서/ACME 계정
       - ./data/caddy/config:/config
-    networks: [frontend]
+    networks: [frontend, web]
+    # 유일하게 root 로 도는 인터넷 노출 프로세스 → 80/443 바인딩 권한만 남기고 모두 제거
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 30s
@@ -145,10 +162,18 @@ services:
       start_period: 10s
     logging: *logging
 
+# 컨테이너 권한:
+#   - 전 컨테이너 no-new-privileges (setuid 등으로 권한을 다시 얻지 못하게)
+#   - postgres(uid 70), synapse(uid 991)는 이미지의 시작 스크립트가 root 로 잠깐 돈 뒤
+#     일반 사용자로 내려가므로 기본 권한(capability)을 그대로 둔다. 내려간 뒤에는 권한 0.
+#   - element(uid 101)는 처음부터 일반 사용자, caddy 는 root 지만 NET_BIND_SERVICE 만 보유.
 networks:
-  # Caddy / Synapse / Element. Synapse 는 모바일 푸시 게이트웨이 호출을 위해 외부 통신 필요
+  # 인터넷 방향 통신이 필요한 것만: Caddy(인증서 발급), Synapse(모바일 푸시 게이트웨이)
   frontend:
-  # Synapse ↔ PostgreSQL 전용. 외부 인터넷 차단
+  # Caddy → Element 전용. 인터넷 차단. Element 컨테이너는 Synapse/DB 에 닿을 수 없음
+  web:
+    internal: true
+  # Synapse ↔ PostgreSQL 전용. 인터넷 차단
   backend:
     internal: true
 

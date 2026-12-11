@@ -56,6 +56,12 @@ confirm() {
 	[[ $a =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
+# 스크립트가 .env 에서 읽는 키. 그 밖의 키는 docker compose 만 사용하며 셸 변수로 올리지 않는다
+# (PATH, LD_PRELOAD, 스크립트 내부 변수 같은 이름이 .env 를 통해 root 셸에 들어오지 못하게)
+readonly ENV_KEYS=' SERVER_NAME MATRIX_HOST ELEMENT_HOST ACME_EMAIL EXPECTED_USERS MAX_UPLOAD_SIZE
+ ELEMENT_BRAND TZ BACKUP_DIR BACKUP_RETENTION_DAYS
+ PG_SHARED_BUFFERS PG_EFFECTIVE_CACHE_SIZE PG_WORK_MEM PG_MAINTENANCE_WORK_MEM '
+
 # .env 를 안전하게 읽는다 (source 하지 않음 → 임의 코드 실행 방지)
 load_env() {
 	local f="$ROOT/.env" line key val
@@ -67,6 +73,7 @@ load_env() {
 			|| die ".env 형식 오류: $line"
 		key=${BASH_REMATCH[1]}
 		val=${BASH_REMATCH[2]}
+		[[ $ENV_KEYS == *[[:space:]]"$key"[[:space:]]* ]] || continue
 		if [[ $val =~ ^[[:space:]]*\"(.*)\"[[:space:]]*$ || $val =~ ^[[:space:]]*\'(.*)\'[[:space:]]*$ ]]; then
 			val=${BASH_REMATCH[1]}
 		else

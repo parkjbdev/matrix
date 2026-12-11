@@ -305,8 +305,12 @@ checkpoint_completion_target = 0.9
 random_page_cost = 1.1
 effective_io_concurrency = 200
 max_connections = 100
-# 2초 이상 걸린 쿼리 로그 (성능 문제 추적용)
-log_min_duration_statement = 2000
+# 쿼리 문장을 로그에 남기지 않는다. 문장에는 값이 그대로 들어 있어서
+# 액세스 토큰이나 암호화되지 않은 메시지 내용이 로그에 섞일 수 있다.
+#  - 느린 쿼리 로그: 끔. 성능 문제를 볼 때만 잠시 켜는 방법은 README '운영 / 문제 해결'
+#  - 오류가 난 쿼리: 오류 메시지만 남기고 문장(STATEMENT)은 남기지 않음
+log_min_duration_statement = -1
+log_min_error_statement = panic
 timezone = '${TZ}'
 log_timezone = '${TZ}'"
 	printf '%s\n' "$tuning" >"$STAGE/postgres/tuning.conf"
