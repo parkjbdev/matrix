@@ -49,6 +49,7 @@ Docker Compose 로 운영하는 **페더레이션 없는 사내 전용** Matrix 
 /opt/matrix
 ├── compose.yaml              서비스 정의 (이미지 버전 고정)
 ├── .env.example → .env       도메인 등 배포 설정 (git 제외)
+├── .env.local                PC 에서 시험할 때 쓰는 .env 샘플 (*.localhost)
 ├── setup.sh                  설치/재구성 (멱등)
 ├── add-user.sh               계정 생성
 ├── backup.sh                 백업 (DB + 키/설정 + 미디어, 14일 보관)
@@ -167,18 +168,17 @@ macOS 에서는 스크립트가 동작하지 않습니다.
 
 ```bash
 sudo git clone https://github.com/parkjbdev/matrix.git /opt/matrix-test   # 실제 설치(/opt/matrix)와 다른 폴더
-cd /opt/matrix-test && sudo cp .env.example .env && sudo nano .env
+cd /opt/matrix-test && sudo cp .env.local .env     # 시험용 샘플을 그대로 사용
 ```
 
-`.env` 에서 바꿀 값:
+`.env.local` 의 핵심 값은 아래와 같습니다. DB 메모리는 PC 에 맞게 작게(256MB) 고정했고,
+백업은 설치 폴더 아래 `backups/` 에 쌓입니다.
 
 ```ini
 SERVER_NAME=matrix.localhost
 MATRIX_HOST=matrix.localhost
 ELEMENT_HOST=chat.localhost
 ACME_EMAIL=admin@matrix.localhost      # 쓰이지 않지만 형식 검사를 통과해야 함
-EXPECTED_USERS=5
-BACKUP_DIR=/opt/matrix-test/backups
 ```
 
 ```bash
