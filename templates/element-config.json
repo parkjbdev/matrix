@@ -20,6 +20,9 @@
     "integrations_ui_url": null,
     "integrations_rest_url": null,
     "integrations_widgets_urls": [],
+    "jitsi": {
+        "preferred_domain": "meet.element.io"
+    },
     "setting_defaults": {
         "breadcrumbs": true,
         "UIFeature.registration": false,
@@ -28,6 +31,6 @@
         "UIFeature.thirdPartyId": false,
         "UIFeature.feedback": false,
         "UIFeature.shareSocial": false,
-        "UIFeature.widgets": false
+        "UIFeature.widgets": true
     }
 }

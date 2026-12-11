@@ -112,7 +112,7 @@ Mac 브라우저에서 `https://chat.localhost` 로 접속합니다. Firefox 는
 | DB | 외부 인터넷이 차단된 내부망(`backend`)에만 연결, 포트 미게시 |
 | 컨테이너 | 전부 `no-new-privileges`. Caddy 는 80/443 바인딩 권한만 보유, Element 는 별도 내부망(`web`) |
 | 로그 | DB 로그에 쿼리 문장을 남기지 않고, 프록시 로그에서는 주소에 실린 토큰을 가림 |
-| 외부 데이터 유출 | 웹 메신저가 이 서버 외의 서버에 접속하지 못하게 브라우저 정책(CSP)으로 제한. 통합 관리자(scalar)·ID 서버·분석·외부 화상회의(Jitsi) 비활성, 푸시 알림에 본문 미포함 |
+| 외부 데이터 유출 | 웹 메신저가 이 서버 외의 서버에 접속하지 못하게 브라우저 정책(CSP)으로 제한. 통합 관리자(scalar)·ID 서버·분석 비활성, 푸시 알림에 본문 미포함. 예외: 3명 이상 그룹 통화용 외부 화상회의(meet.element.io)는 허용 |
 
 점검 결과, 암호화가 지켜 주는 범위, 남은 위험, **운영 지침**은 [SECURITY.md](SECURITY.md) 에 정리했습니다.
 
@@ -546,7 +546,7 @@ sudo docker compose exec -T postgres psql -U synapse -c "ALTER SYSTEM RESET log_
 | 로그인 시 `M_LIMIT_EXCEEDED` (너무 많은 요청) | 같은 IP 에서 로그인이 몰린 경우. `templates/homeserver.yaml` 의 `rc_login.address` 를 올리고 `sudo ./setup.sh` (사무실 NAT 공유 IP 를 고려해 이미 기본값보다 완화됨). 비밀번호를 연속 3번 틀린 계정은 계정별 제한에 걸리며 몇 초 뒤 풀림. 틀린 적이 없는데 반복되면 누군가 그 계정에 비밀번호를 대입하는 중일 수 있음 → [SECURITY.md](SECURITY.md) 의 '로그 점검' |
 | 동료 검색에서 "영희" 로는 "이영희" 가 안 나옴 | 사용자 검색(PostgreSQL 전문 검색)은 **단어 앞부분 일치**만 됩니다. 성으로 시작하는 이름("이영", "이영희")이나 아이디("lee")로 검색하도록 안내. 표시 이름을 "이영희 (개발팀)" 처럼 지으면 부서명도 별도 단어가 되어 "개발" 로 부서원 검색 가능 |
 | element 컨테이너가 재시작 반복 | `docker compose logs element`. nginx IPv6 문제는 compose.yaml 에서 이미 회피됨 |
-| 3명 이상인 방에 통화 버튼이 없음 | 의도된 동작. Element 의 그룹 통화는 기본적으로 외부 화상회의 서버(meet.element.io)를 쓰므로 웹 메신저에서 꺼 두었습니다(`UIFeature.widgets: false` + CSP). 1:1 통화는 그대로 됩니다. 아래 '범위 밖' 참고 |
+| 3명 이상 방에서 통화 화면(Jitsi)이 안 뜸 | 브라우저가 예전 페이지를 기억하고 있을 수 있습니다. 강력 새로고침(Ctrl+Shift+R) 후 다시 시도. 회사 방화벽·프록시가 `meet.element.io` 를 막는지도 확인 |
 | 방을 만들 때 암호화를 끌 수 없음 | 의도된 동작. `templates/homeserver.yaml` 의 `encryption_enabled_by_default_for_room_type: invite` 가 비공개 방 암호화를 강제합니다. 사용자 선택에 맡기려면 `off` 로 바꾸고 `sudo ./setup.sh` (이미 만든 방은 그대로) |
 | 암호화된 방에서 검색이 안 됨 | 서버가 내용을 볼 수 없어 서버 검색이 불가능합니다. 웹 브라우저판은 암호화방 검색을 지원하지 않으며, Element 데스크톱 앱은 PC 안에 색인을 만들어 검색합니다 |
 | 브라우저 콘솔에 `Content Security Policy` 오류 | 웹 메신저가 이 서버 밖으로 접속하려다 막힌 것입니다. 직접 붙인 외부 서비스(자체 Jitsi 등)라면 `caddy/Caddyfile` 의 `Content-Security-Policy` 에 그 호스트를 추가 |
@@ -554,9 +554,10 @@ sudo docker compose exec -T postgres psql -U synapse -c "ALTER SYSTEM RESET log_
 
 ### 이 구성의 범위 밖 (필요 시 별도 구축)
 - **음성/영상 통화**: 1:1 통화는 기기끼리 직접 연결하므로 TURN 서버(coturn) 없이는 서로 다른 네트워크 사이에서 실패할 수 있습니다.
-  그룹 통화(3명 이상)는 Element 기본값이 외부 화상회의 서버(meet.element.io)라서 웹 메신저에서는 꺼 두었습니다.
-  쓰려면 자체 Jitsi 를 세운 뒤 `templates/element-config.json` 에 `"jitsi": {"preferred_domain": "jitsi.example.com"}` 를 넣고
-  `"UIFeature.widgets"` 를 `true` 로 바꾸고, `caddy/Caddyfile` 의 CSP(`connect-src`, `frame-src`)에 그 호스트를 추가하세요.
+  그룹 통화(3명 이상)는 외부 화상회의 서버(meet.element.io, Element 사 운영)를 씁니다. 음성·영상이 회사 밖 서버를 거칩니다.
+  자체 Jitsi 로 바꾸려면 `templates/element-config.json` 의 `jitsi.preferred_domain` 과 `caddy/Caddyfile` CSP 의
+  `https://meet.element.io` 두 곳을 같은 주소로 바꾸세요. 끄는 방법은 [SECURITY.md](SECURITY.md) 의 '설정을 바꿀 때 지킬 것'.
+  휴대폰 앱(Element X)의 통화는 별도의 통화 서버(LiveKit)가 있어야 합니다.
   데스크톱·모바일 앱은 서버 설정으로 막을 수 없습니다 → [SECURITY.md](SECURITY.md) 의 '남은 위험'.
 - **이메일**(비밀번호 재설정 메일, 알림 메일), **SSO/LDAP 로그인**, Matrix Authentication Service(Element X 의 OIDC 로그인).
 - **링크 미리보기**: 기본 꺼짐(`url_preview_enabled: false`). 켤 경우 SSRF 방지용 IP 차단 목록을 함께 설정하세요.
